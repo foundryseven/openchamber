@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { Message, Part, SessionStatus } from "@/lib/opencode/model";
 import { useGuestsStore } from "@/lib/guests/store";
-import { opencodeClient } from "@/lib/opencode/client";
+import { OpencodeApiError, opencodeClient } from "@/lib/opencode/client";
 import { useGlobalSessionsStore } from "@/stores/useGlobalSessionsStore";
 import { ChildStoreManager } from "./child-store";
 import { useGlobalSessionStatusStore } from "./global-session-status";
@@ -122,20 +122,81 @@ describe("startUiBlockRepairReports", () => {
     expect(admitted[0].metadata).toMatchObject({ messageID: "msg_new" });
   });
 
-  test("processes a settle whose message lands after the idle publish", async () => {
+  test("does not report history that loads after activation when the turn settles with no new completion", async () => {
     const store = manager.ensureChild(DIRECTORY, { bootstrap: false });
+    store.setState({ message: { [SESSION_ID]: [] }, part: {} });
     stop = startUiBlockRepairReports(manager);
     activate();
+    seed([{ message: assistantMessage("msg_old", true), text: INVALID }]);
     settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(0);
 
-    store.setState({
-      message: { [SESSION_ID]: [assistantMessage(MESSAGE_ID, true)] },
-      part: { [MESSAGE_ID]: [textPart(INVALID)] },
-    });
+    seed([
+      { message: assistantMessage("msg_old", true), text: INVALID },
+      { message: assistantMessage("msg_new"), text: INVALID },
+    ]);
+    activate();
+    seed([
+      { message: assistantMessage("msg_old", true), text: INVALID },
+      { message: assistantMessage("msg_new", true), text: INVALID },
+    ]);
+    settle();
     await flushUiBlockRepairReports();
     expect(admitted).toHaveLength(1);
+    expect(admitted[0].metadata).toMatchObject({ messageID: "msg_new" });
+  });
+
+  test("processes a settle whose final completion lands after the idle publish", async () => {
+    stop = startUiBlockRepairReports(manager);
+    activate();
+    seed([{ message: assistantMessage(), text: INVALID }]);
+    settle();
+    await flushUiBlockRepairReports();
+    expect(admitted).toHaveLength(0);
+
+    seed([{ message: assistantMessage(MESSAGE_ID, true), text: INVALID }]);
+    await flushUiBlockRepairReports();
+    expect(admitted).toHaveLength(1);
+  });
+
+  test("drops a report the server already recorded instead of retrying it", async () => {
+    let attempts = 0;
+    spyOn(opencodeClient, "admitSyntheticNote").mockImplementation(async () => {
+      attempts += 1;
+      throw new OpencodeApiError("admitSyntheticNote", "duplicate id", { status: 409, tag: "ConflictError" });
+    });
+    stop = startUiBlockRepairReports(manager);
+    activate();
+    seed([{ message: assistantMessage(), text: INVALID }]);
+    seed([{ message: assistantMessage(MESSAGE_ID, true), text: INVALID }]);
+    settle();
+    await flushUiBlockRepairReports();
+    expect(attempts).toBe(1);
+    await flushUiBlockRepairReports();
+    expect(attempts).toBe(1);
+  });
+
+  test("keeps a report queued when the session is busy at admission", async () => {
+    let attempts = 0;
+    spyOn(opencodeClient, "admitSyntheticNote").mockImplementation(async (args) => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new OpencodeApiError("admitSyntheticNote", "session is busy", { status: 409, tag: "SessionBusyError" });
+      }
+      admitted.push(args);
+    });
+    stop = startUiBlockRepairReports(manager);
+    activate();
+    seed([{ message: assistantMessage(), text: INVALID }]);
+    seed([{ message: assistantMessage(MESSAGE_ID, true), text: INVALID }]);
+    settle();
+    await flushUiBlockRepairReports();
+    expect(admitted).toHaveLength(0);
+    expect(attempts).toBe(1);
+    await flushUiBlockRepairReports();
+    expect(admitted).toHaveLength(1);
+    expect(attempts).toBe(2);
   });
 
   test("checks a late final step that lands after intermediate steps settled", async () => {

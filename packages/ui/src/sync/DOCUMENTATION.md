@@ -1596,10 +1596,11 @@ nothing.
 ### Undrawable reply blocks report once, at turn end
 
 `ui-block-repair-report.ts` watches session activity transitions in this
-layer, not component mounts. When a session leaves the active set, each
-assistant message completed since the previous settle is read from the
-directory store that already holds it (a settle whose final message lands
-after the idle publish is rechecked when the store catches up); closed
+layer, not component mounts. When a session leaves the active set, the
+newest assistant message completed since the previous settle is the one
+checked, read from the directory store that already holds it (a settle whose
+final message lands after the idle publish is rechecked when the store
+catches up); closed
 `openui-lang` fences in its text are parsed with the same catalog the
 renderer uses, and blocks that drew nothing (`invalid`, not salvaged
 partial draws) queue one synthetic diagnostics message. The message is

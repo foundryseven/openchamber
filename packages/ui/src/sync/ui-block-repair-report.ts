@@ -150,7 +150,7 @@ export function startUiBlockRepairReports(childStores: ChildStoreManager): () =>
               pending.delete(report.messageID);
               progressed = true;
             } catch (error) {
-              if (error instanceof OpencodeApiError && error.tag === "LifecycleConflict") {
+              if (error instanceof OpencodeApiError && error.tag === "ConflictError") {
                 pending.delete(report.messageID);
                 progressed = true;
               } else {
@@ -195,6 +195,7 @@ export function startUiBlockRepairReports(childStores: ChildStoreManager): () =>
     const resolved = resolveSessionStore(sessionID);
     if (!resolved) return;
     const messages = resolved.store.getState().message[sessionID] ?? [];
+    if (messages.length === 0) return;
     const last = [...messages].reverse().find((candidate) => candidate.role === "assistant" && candidate.time?.completed);
     baselineBySession.set(sessionID, last?.id ?? null);
   };
